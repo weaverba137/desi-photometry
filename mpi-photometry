@@ -18,28 +18,67 @@ srun --ntasks 128 $HOME/code/desihub/desi-photometry/mpi-photometry --outdir $PS
 import os
 import sys
 import time
-import numpy as np
-import fitsio
+import argparse
 from glob import glob
+
+import fitsio
+import numpy as np
 from astropy.table import Table, vstack, MaskedColumn
 
+from desispec.io import findfile
+from desispec.io.photo import gather_targetphot, gather_tractorphot
 from desitarget import geomask
-from desiutil.depend import add_dependencies, possible_dependencies
+from desitarget.targets import decode_targetid
 from desimodel.footprint import radec2pix
-
+from desiutil.depend import add_dependencies, possible_dependencies
+from desiutil.names import radec_to_desiname
 from desiutil.log import get_logger, DEBUG
-log = get_logger()
+from desiutil.brick import brickname as get_brickname
 
 
+log = None
 MINIPHOT_COLUMNS = ['SURVEY', 'PROGRAM', 'TILEID', 'TARGETID', 'RA', 'DEC',
                     'PHOTSYS', 'RELEASE', 'BRICKNAME', 'BRICKID', 'BRICK_OBJID']
 ALLSURVEYS = ['cmx', 'sv1', 'sv2', 'sv3', 'special', 'main']
 ALLPROGRAMS = ['backup', 'bright', 'dark', 'other']
 
 
+def _cl(a):
+    """Add commas.
+
+    Parameters
+    ----------
+    a : array-like
+        Any object that has a ``len()``.
+
+    Returns
+    -------
+    :class:`str`
+        Length of `a` with commas added.
+    """
+    return '{0:,d}'.format(len(a))
+
+
 def get_tractorphot_filename(specprod, nside, healpix, outdir='.', potential=False):
     """Build the filenames for the output tractorphot catalogs.
 
+    Parameters
+    ----------
+    specprod : :class:`str`
+        Spectroscopic production name.
+    nside : :class:`int`
+        HEALPixel nside value.
+    healpix : :class:`int`
+        HEALPixel value.
+    outdir : :class:`str`, optional
+        Write to this directory.
+    potential : :class:`bool`, optional
+        If ``True``, specify potential files.
+
+    Returns
+    -------
+    :class:`str`
+        Full path to one tractorphot file.
     """
     if potential:
         prefix = '-potential'
@@ -47,17 +86,37 @@ def get_tractorphot_filename(specprod, nside, healpix, outdir='.', potential=Fal
     else:
         prefix = ''
         subdir = 'observed-targets'
-
-    tractorphot_outfile = os.path.join(outdir, subdir, 'tractorphot', f'tractorphot{prefix}-' + \
-                                       f'nside{nside}-hp{healpix:03}-{specprod}.fits')
-
+    tractorphot_outfile = os.path.join(outdir, subdir, 'tractorphot',
+                                       f'tractorphot{prefix}-nside{nside:d}-hp{healpix:03}-{specprod}.fits')
     return tractorphot_outfile
 
 
 def get_targetphot_filenames(survey, program, specprod, outdir='.',
                              healpix=None, nside=None, potential=False):
-    """Buile the filenames for the output targetphot catalogs.
+    """Build the filenames for the output targetphot catalogs.
 
+    Parameters
+    ----------
+    survey : :class:`str`
+        Survey name.
+    program : :class:`str`
+        Program name
+    specprod : :class:`str`
+        Spectroscopic production name.
+    outdir : :class:`str`, optional
+        Write to this directory.
+    healpix : :class:`int`, optional
+        HEALPixel value.
+    nside : :class:`int`, optional
+        HEALPixel nside value.
+    potential : :class:`bool`, optional
+        If ``True``, specify potential files.
+
+    Returns
+    -------
+    :class:`tuple`
+        A tuple containing the full path to a targetphot file and the associated
+        "ancillary" zcat and miniphot files.
     """
     if potential:
         prefix = '-potential'
@@ -72,42 +131,50 @@ def get_targetphot_filenames(survey, program, specprod, outdir='.',
         miniphot_outfile = os.path.join(outdir, 'ancillary', f'targetphot{prefix}-miniphot-{survey}-{program}-{specprod}.fits')
     else:
         if healpix == '*':
-            targetphot_outfile = sorted(glob(os.path.join(outdir, subdir, f'targetphot{prefix}-nside{nside}-' + \
-                                                          f'hp*-{survey}-{program}-{specprod}.fits')))
-            zcat_outfile = sorted(glob(os.path.join(outdir, 'ancillary', f'targetphot{prefix}-zcat-nside{nside}-' + \
-                                                    f'hp*-{survey}-{program}-{specprod}.fits')))
-            miniphot_outfile = sorted(glob(os.path.join(outdir, 'ancillary', f'targetphot{prefix}-miniphot-nside{nside}-' + \
-                                                        f'hp*-{survey}-{program}-{specprod}.fits')))
+            targetphot_outfile = sorted(glob(os.path.join(outdir, subdir,
+                                                          f'targetphot{prefix}-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
+            zcat_outfile = sorted(glob(os.path.join(outdir, 'ancillary',
+                                                    'targetphot{prefix}-zcat-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
+            miniphot_outfile = sorted(glob(os.path.join(outdir, 'ancillary',
+                                                        f'targetphot{prefix}-miniphot-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
         else:
-            targetphot_outfile = os.path.join(outdir, subdir, f'targetphot{prefix}-nside{nside}-' + \
-                                              f'hp{healpix:02}-{survey}-{program}-{specprod}.fits')
-            zcat_outfile = os.path.join(outdir, 'ancillary', f'targetphot{prefix}-zcat-nside{nside}-' + \
-                                        f'hp{healpix:02}-{survey}-{program}-{specprod}.fits')
-            miniphot_outfile = os.path.join(outdir, 'ancillary', f'targetphot{prefix}-miniphot-nside{nside}-' + \
-                                            f'hp{healpix:02}-{survey}-{program}-{specprod}.fits')
+            targetphot_outfile = os.path.join(outdir, subdir,
+                                              f'targetphot{prefix}-nside{nside}-hp{healpix:02}-{survey}-{program}-{specprod}.fits')
+            zcat_outfile = os.path.join(outdir, 'ancillary',
+                                        f'targetphot{prefix}-zcat-nside{nside}-hp{healpix:02}-{survey}-{program}-{specprod}.fits')
+            miniphot_outfile = os.path.join(outdir, 'ancillary',
+                                            f'targetphot{prefix}-miniphot-nside{nside}-hp{healpix:02}-{survey}-{program}-{specprod}.fits')
 
     return targetphot_outfile, zcat_outfile, miniphot_outfile
 
 
 def read_one_zcat(catfile, potential=False, rows=None):
-    """Read a single redshift catalog, e.g., ztile-sv1-dark-cumulative.fits.
+    """Read a single redshift catalog, *e.g.*, ``ztile-sv1-dark-cumulative.fits``.
 
-    Args:
-        catfile (str): full path to a given redshift catalog
+    Parameters
+    ----------
+    catfile : :class:`str`
+        Full path to a given redshift catalog
+    potential : :class:`bool`, optional
+        If ``True``, specify potential files.
+    rows : :class:`int`, optional
+        If set, read only that number of rows from the file.
 
-    Returns an astropy.table.Table with the following columns needed to do the
-    downstream matching and to enable QA: TARGETID, TILEID, TARGET_RA,
-    TARGET_DEC, PETAL_LOC.
-
+    Returns
+    -------
+    :class:`~astropy.table.Table`
+        A table with the following columns needed to do the
+        downstream matching and to enable QA: ``TARGETID``, ``TILEID``, ``TARGET_RA``,
+        ``TARGET_DEC``, ``PETAL_LOC``.
     """
     if potential:
         t0 = time.time()
         cat = Table(fitsio.read(catfile, rows=rows))
-        log.info(f'Read {len(cat):,d} targets from {catfile} in {(time.time()-t0)/60.:.2f} min')
+        log.info('Read %s targets from %s in %.2f min.',
+                 _cl(cat), catfile, (time.time()-t0)/60.)
         return cat
 
     if rows is None:
-        from desitarget.targets import decode_targetid
         t0 = time.time()
         hdr = fitsio.read_header(catfile, ext='ZCATALOG')
         survey, program = hdr['SURVEY'], hdr['PROGRAM']
@@ -115,10 +182,10 @@ def read_one_zcat(catfile, potential=False, rows=None):
         alltargetids = fitsio.read(catfile, ext='ZCATALOG', columns='TARGETID')
         original_row = np.arange(len(alltargetids))
         _, _, _, _, sky, _ = decode_targetid(alltargetids)
-        I = np.where((sky == 0) * (alltargetids > 0))[0]
+        I = np.where((sky == 0) & (alltargetids > 0))[0]
         if len(I) > 0:
-            cat = Table(fitsio.read(catfile, ext='ZCATALOG', rows=I, columns=[
-                'TARGETID', 'TILEID', 'TARGET_RA', 'TARGET_DEC', 'PETAL_LOC']))
+            cat = Table(fitsio.read(catfile, ext='ZCATALOG', rows=I,
+                                    columns=['TARGETID', 'TILEID', 'TARGET_RA', 'TARGET_DEC', 'PETAL_LOC']))
             original_row = original_row[I]
             # Remove duplicate observations within a given tile; e.g., in survey=sv1,
             # program=other, tileid=80870 there are 8384 observations, but only 4192 of
@@ -134,13 +201,14 @@ def read_one_zcat(catfile, potential=False, rows=None):
             cat['SURVEY'] = survey
             cat['PROGRAM'] = program
             cat['ROW'] = original_row
-            log.info(f'Read {len(cat):,d}/{len(alltargetids):,d} targets from ' + \
-                     f'{catfile} in {(time.time()-t0)/60.:.2f} min')
+            log.info('Read %s/%s targets from %s in %.2f min.',
+                     _cl(cat), _cl(alltargetids),
+                     catfile, (time.time()-t0)/60.)
     else:
         hdr = fitsio.read_header(catfile, ext='ZCATALOG')
         survey, program = hdr['SURVEY'], hdr['PROGRAM']
-        cat = Table(fitsio.read(catfile, ext='ZCATALOG', rows=rows, columns=[
-            'TARGETID', 'TILEID', 'TARGET_RA', 'TARGET_DEC', 'PETAL_LOC']))
+        cat = Table(fitsio.read(catfile, ext='ZCATALOG', rows=rows,
+                                columns=['TARGETID', 'TILEID', 'TARGET_RA', 'TARGET_DEC', 'PETAL_LOC']))
         cat['SURVEY'] = survey
         cat['PROGRAM'] = program
 
@@ -150,23 +218,27 @@ def read_one_zcat(catfile, potential=False, rows=None):
 def read_one_potential_targets(tileid, survey, program):
     """Read the potential targets in a given fiberassign tile.
 
-    Args:
-        tileid (int): tile ID number
+    Parameters
+    ----------
+    tileid : :class:`int`
+        Tile number.
+    survey : :class:`str`
+        Survey name.
+    program : :class:`str`
+        Program name
 
-    Returns an astropy.table.Table with the following columns needed downstream:
-    TARGETID, RA, DEC.
-
+    Returns
+    -------
+    :class:`~astropy.table.Table`
+        A table with the following columns needed downstream: ``TARGETID``, ``RA``, ``DEC``.
     """
-    from desispec.io import findfile
-    from desitarget.targets import decode_targetid
-
     fiberfile = findfile('fiberassignsvn', tile=tileid, readonly=True)
 
     out = Table(fitsio.read(fiberfile, ext='TARGETS', columns=['TARGETID', 'RA', 'DEC']))
 
     # remove skies
     _, _, _, _, sky, _ = decode_targetid(out['TARGETID'])
-    keep = (sky == 0) * (out['TARGETID'] > 0)
+    keep = (sky == 0) & (out['TARGETID'] > 0)
     out = out[keep]
 
     out['TILEID'] = tileid
@@ -184,7 +256,6 @@ def tractorphot_onebrick(cat, RACOLUMN='TARGET_RA', DECCOLUMN='TARGET_DEC', verb
     tractorphot_onebrick needs the input sources to be unique.
 
     """
-    from desispec.io.photo import gather_tractorphot
     #
     # Make it easier to cut out blank values of PHOTSYS.
     #
@@ -261,8 +332,6 @@ def tractorphot_onebrick(cat, RACOLUMN='TARGET_RA', DECCOLUMN='TARGET_DEC', verb
 
 def targetphot_onetile(input_cat, racolumn='TARGET_RA', deccolumn='TARGET_DEC', verbose=False):
     """Simple wrapper on desispec.io.photo.gather_targetphot."""
-    from desispec.io.photo import gather_targetphot
-    from desiutil.names import radec_to_desiname
 
     # should be unique!
     assert(len(input_cat) == len(np.unique(input_cat['TARGETID'])))
@@ -322,11 +391,13 @@ def write_tractorphot(tractorphot, miniphot=None, outfile=None,
     if len(igood) > 0:
         t0 = time.time()
         tractorphot[igood].write(outfile, overwrite=True)
-        log.info(f'Writing {len(igood):,d} targets to {outfile} took {time.time()-t0:.1f} sec')
+        log.info('Writing %s targets to %s took %.1f sec.',
+                 _cl(igood), outfile, time.time()-t0)
 
     inone = np.where(tractorphot['BRICKNAME'] == '')[0]
     if len(inone) > 0:
-        log.info(f'No Tractor photometry found for {len(inone):,d}/{len(tractorphot):,d} targets')
+        log.info('No Tractor photometry found for %s/%s targets.',
+                 _cl(inone), _cl(tractorphot))
 
 
 def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
@@ -393,7 +464,8 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
 
             t0 = time.time()
             targetphot.write(targetphot_outfile, overwrite=True)
-            log.info(f'Writing {len(targetphot):,d} targets to {targetphot_outfile} took {time.time()-t0:.1f} sec')
+            log.info('Writing %s targets to %s took %.1f sec.',
+                     _cl(targetphot), targetphot_outfile, time.time()-t0)
 
         if survey is not None and 'SURVEY' not in targetphot.colnames:
             targetphot['SURVEY'] = survey
@@ -432,8 +504,8 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
         miniphot.meta['EXTNAME'] = 'MINIPHOT'
         t0 = time.time()
         miniphot.write(miniphot_outfile, overwrite=True)
-        log.info(f'Writing {len(miniphot):,d} targets to {miniphot_outfile} took {time.time()-t0:.1f} sec')
-
+        log.info('Writing %s targets to %s took %.1f sec.',
+                 _cl(miniphot), miniphot_outfile, time.time()-t0)
 
     if zcat is not None and zcat_outfile is not None:
         add_dependencies(zcat.meta, envvar_names=['DESI_ROOT', 'DESI_ROOT_READONLY'],
@@ -454,7 +526,8 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
 
         t0 = time.time()
         zcat.write(zcat_outfile, overwrite=True)
-        log.info(f'Writing {len(zcat):,d} targets to {zcat_outfile} took {time.time()-t0:.1f} sec')
+        log.info('Writing %s targets to %s took %.1f sec.',
+                 _cl(zcat), zcat_outfile, time.time()-t0)
 
     return targetphot, zcat, miniphot
 
@@ -496,7 +569,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
         for program in programs:
             if rank == 0:
                 tprogram = time.time()
-                log.info(f'Working on {survey}:{program} ({targets_subdir})')
+                log.info('Working on %s:%s (%s).', survey, program, targets_subdir)
 
             if potential:
                 _, zcatfile, _ = get_targetphot_filenames(
@@ -509,7 +582,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
 
             if not os.path.isfile(zcatfile):
                 if rank == 0:
-                    log.warning(f'No redshift catalog {zcatfile} found')
+                    log.warning('No redshift catalog %s found!', zcatfile)
                 continue
 
             # Are we already done? All surveys/programs except
@@ -521,7 +594,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
             else:
                 if os.path.isfile(targetphot_outfile) and not overwrite:
                     if rank == 0:
-                        log.info(f'Skipping existing targetphot file {targetphot_outfile}')
+                        log.warning('Skipping existing targetphot file %s!', targetphot_outfile)
                     continue
 
             # Initialize the variables we will be broadcasting.
@@ -535,7 +608,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
 
                 # Optionally test with a smaller number of tiles.
                 if debug_ntiles is not None:
-                    print('Debugging with a smaller sample...')
+                    log.debug('Debugging with a smaller sample...')
                     utiles = np.unique(zcat_program['TILEID'])
                     if len(utiles) > 1:
                         I = np.random.choice(len(utiles), debug_ntiles, replace=False)
@@ -544,7 +617,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                 allpixels = radec2pix(nside, zcat_program['TARGET_RA'].value, zcat_program['TARGET_DEC'].value)
                 upixels = sorted(set(allpixels))
                 #upixels = [8, 9, 30, 31] # for testing
-                log.info(f'Dividing the sample into {len(upixels)} nside={nside} healpixel(s)')
+                log.info('Dividing the sample into %d nside=%d healpixel(s).', len(upixels), nside)
 
                 # Loop on healpix
                 pixels_todo = []
@@ -553,7 +626,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         survey, program, specprod, outdir=outdir, healpix=pixel, nside=nside,
                         potential=potential)
                     if os.path.isfile(targetphot_outfile) and not overwrite:
-                        log.warning(f'Skipping existing targetphot file {targetphot_outfile}')
+                        log.warning('Skipping existing targetphot file %s!', targetphot_outfile)
                         continue
 
                     # If using MPI-parallelization, just keep track of the
@@ -566,8 +639,9 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         utiles_onepixel = np.unique(zcat_pixel['TILEID'].value)
 
                         # ...otherwise just loop on the unique set of tiles and write out.
-                        log.info(f'Pixel {pixel:03} ({ipix+1:03}/{len(upixels):03}): working on {len(zcat_pixel):,d} ' + \
-                                 f'targets and {len(utiles_onepixel):,d} unique tiles')
+                        log.info('Pixel %03d (%03d/%03d): working on %s targets and %s unique tiles.',
+                                 pixel, ipix + 1, len(upixels),
+                                 _cl(zcat_pixel), _cl(utiles_onepixel) )
                         targetphot_pixel = []
                         for tileid in utiles_onepixel:
                             if potential:
@@ -605,7 +679,8 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                     # rank should be working on.
                     if rank == 0:
                         tone = time.time()
-                        log.info(f'Working on healpix {pixel:03} ({ipix+1:03}/{len(pixels_todo):03}) ')
+                        log.info('Working on healpix %03d (%03d/%03d).',
+                                 pixel, ipix + 1, len(pixels_todo))
 
                         P = np.where(pixel == allpixels)[0]
                         zcat_pixel = zcat_program[P]
@@ -614,19 +689,21 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         utiles_byrank = np.array_split(utiles_pixel, size-1)
 
                         if potential:
-                            log.info(f'Distributing {len(utiles_pixel):,d} unique tiles to {size-1} ranks')
+                            log.info('Distributing %s unique tiles to %d ranks.',
+                                     _cl(utiles_pixel), size - 1)
                         else:
-                            log.info(f'Distributing {len(P):,d} targets from {len(utiles_pixel):,d} ' + \
-                                     f'unique tiles to {size-1} ranks')
+                            log.info('Distributing %s targets from %s unique tiles to %d ranks.',
+                                     _cl(P), _cl(utiles_pixel), size - 1)
 
                         for onerank, utiles in zip(np.arange(size-1)+1, utiles_byrank):
                             rows_pixel = np.where(np.isin(alltiles_pixel, utiles))[0]
                             if potential:
-                                log.debug(f'Rank {rank:03} distributing to rank {onerank:03}: ' + \
-                                          f'{len(rows_pixel):,d} {len(utiles):,d} unique tiles')
+                                log.debug('Rank %03d distributing to rank %03d: %s/%s unique tiles.',
+                                          rank, onerank, _cl(rows_pixel),
+                                          _cl(utiles))
                             else:
-                                log.debug(f'Rank {rank:03} distributing to rank {onerank:03}: {len(rows_pixel):,d} ' + \
-                                          f'targets from {len(utiles):,d} unique tiles')
+                                log.debug('Rank %03d distributing to rank %03d: %s targets from %s unique tiles.',
+                                          rank, onerank, _cl(rows_pixel), _cl(utiles))
                             comm.send(zcat_pixel[rows_pixel], dest=onerank)
 
                     # Ranks >0 receive their mini-catalog, generate the
@@ -634,7 +711,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                     # results back to rank 0...
                     if rank > 0:
                         zcat_manytiles = comm.recv(source=0)
-                        log.debug(f'Rank {rank:03}: received {len(zcat_manytiles):,d} targets from rank 000')
+                        log.debug('Rank %03d received %s targets from rank 000.', rank, _cl(zcat_manytiles))
                         if len(zcat_manytiles) == 0: # no work to do
                             comm.send(Table(), dest=0)
                         else:
@@ -650,10 +727,10 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     # by observed targets
                                     M = ~np.isin(np.unique(potential_allpixels), np.unique(allpixels))
                                     if np.any(M):
-                                        #print(tileid)
-                                        #print(allpixels)
-                                        #potential_targets.write('junk.fits', overwrite=True)
-                                        #raise ValueError()
+                                        # log.debug(tileid)
+                                        # log.debug(allpixels)
+                                        # potential_targets.write('junk.fits', overwrite=True)
+                                        # raise ValueError()
                                         redo_tiles.append(tileid)
                                     I = np.where(potential_allpixels == pixel)[0]
                                     potential_targets = potential_targets[I]
@@ -663,16 +740,16 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     _targetphot_onetile = targetphot_onetile(zcat_manytiles[I], RACOLUMN, DECCOLUMN, verbose=verbose)
                                 targetphot_onerank.append(_targetphot_onetile)
                             targetphot_onerank = vstack(targetphot_onerank)
-                            log.debug(f'Rank {rank:03} sending to rank 000: targeting photometry ' + \
-                                      f'for {len(targetphot_onerank):,d} targets')
+                            log.debug('Rank %03d sending targeting photometry for %s targets to rank 000.',
+                                      rank, _cl(targetphot_onerank))
                             comm.send(targetphot_onerank, dest=0)
                     else:
                         targetphot_pixel = []
                         # ...while rank 0 receives them.
                         for onerank in np.arange(size-1)+1:
                             targetphot_onerank = comm.recv(source=onerank)
-                            log.debug(f'Rank {rank:03}: received targeting photometry for ' + \
-                                      f'{len(targetphot_onerank):,d} targets from rank {onerank:03}')
+                            log.debug('Rank %03d received targeting photometry for %s targets from rank %03d.',
+                                      rank, _cl(targetphot_onerank), onerank)
                             if len(targetphot_onerank) > 0:
                                 targetphot_pixel.append(targetphot_onerank)
 
@@ -684,8 +761,8 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         # which is fine.
                         if len(targetphot_pixel) > 0:
                             targetphot_pixel = vstack(targetphot_pixel)
-                            log.info(f'Gathering target photometry for {len(targetphot_pixel):,d} ' + \
-                                     f'targets took {(time.time()-tone)/60.:.3f} min')
+                            log.info('Gathering target photometry for %s targets took %.3f min.',
+                                     _cl(targetphot_pixel), (time.time()-tone)/60.)
 
                             targetphot_outfile, zcat_outfile, miniphot_outfile = get_targetphot_filenames(
                                 survey, program, specprod, outdir=outdir, healpix=pixel, nside=nside,
@@ -714,7 +791,8 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                             redo_tiles.append(comm.recv(source=onerank))
                         redo_tiles = np.unique(np.hstack(redo_tiles)).astype(int)
                         if len(redo_tiles) > 0:
-                            log.info(f'Post-processing {len(redo_tiles):,d} unique tiles outside the observed-target footprint.')
+                            log.info('Post-processing %s unique tiles outside the observed-target footprint.',
+                                     _cl(redo_tiles))
                             log.info(redo_tiles)
                             redo_targetphot = []
                             for tileid in redo_tiles:
@@ -732,15 +810,16 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                 _, uindx = np.unique(redo_targetphot['TARGETID'])
                                 redo_targetphot = redo_targetphot[uindx]
                                 redo_allpixels = radec2pix(nside, redo_targetphot[RACOLUMN].value, redo_targetphot[DECCOLUMN].value)
-                                print(np.unique(redo_allpixels))
+                                log.debug(np.unique(redo_allpixels))
                                 for ipix, redo_pixel in enumerate(np.unique(redo_allpixels)):
-                                    log.info(f'Working on supplemental healpix {redo_pixel:03} ({ipix+1:03}/{len(np.unique(redo_allpixels)):03}) ')
+                                    log.info('Working on supplemental healpix %03d (%03d/%03d).',
+                                             redo_pixel, ipix + 1, len(np.unique(redo_allpixels)))
                                     targetphot_outfile, zcat_outfile, miniphot_outfile = get_targetphot_filenames(
                                         survey, program, specprod, outdir=outdir, healpix=redo_pixel, nside=nside,
                                         potential=potential)
-                                    #if os.path.isfile(targetphot_outfile) and not overwrite:
-                                    #    log.warning(f'Skipping existing targetphot file {targetphot_outfile}')
-                                    #    continue
+                                    # if os.path.isfile(targetphot_outfile) and not overwrite:
+                                    #     log.warning('Skipping existing targetphot file %s!', targetphot_outfile)
+                                    #     continue
                                     I = np.where(redo_allpixels == redo_pixel)[0]
                                     targetphot_onepixel = redo_targetphot[I]
                                     targetphot_pixel, _, miniphot_pixel = write_targetphot(
@@ -780,9 +859,9 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
 
                 if survey == 'main':
                     if potential:
-                        log.info(f'Gathering individual miniphot catalogs took {time.time()-t0:.1f} sec')
+                        log.info('Gathering individual miniphot catalogs took %.1f sec.', time.time()-t0)
                     else:
-                        log.info(f'Gathering individual miniphot and zcat catalogs took {time.time()-t0:.1f} sec')
+                        log.info('Gathering individual miniphot and zcat catalogs took %.1f sec.', time.time()-t0)
                     if len(miniphot_program) > 0:
                         write_targetphot(zcat=zcat_program, miniphot=miniphot_program,
                                          zcat_outfile=zcat_outfile,
@@ -796,7 +875,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                     if len(targetphot_program) > 0:
                         targetphot_program = vstack(targetphot_program)
 
-                    log.info(f'Gathering individual targetphot, miniphot, and zcat catalogs took {time.time()-t0:.1f} sec')
+                    log.info('Gathering individual targetphot, miniphot and zcat catalogs took %.1f sec.', time.time()-t0)
                     if len(targetphot_program) > 0:
                         write_targetphot(targetphot_program, zcat=zcat_program,
                                          miniphot=miniphot_program,
@@ -804,14 +883,13 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                          zcat_outfile=zcat_outfile,
                                          miniphot_outfile=miniphot_outfile,
                                          survey=survey, program=program, sort=True)
-
-                log.info(f'Total time for {survey}:{program} ({targets_subdir}): {(time.time()-tprogram)/60.:.2f} min')
+                log.info('Total time for %s:%s (%s): %.2f min.', survey, program, targets_subdir, (time.time()-tprogram)/60.)
 
         if rank == 0:
-            log.info(f'Total time for all programs in {survey} ({targets_subdir}): {(time.time()-tsurvey)/60.:.2f} min')
+            log.info('Total time for all programs in %s (%s): %.2f min.', survey, targets_subdir, (time.time()-tsurvey)/60.)
 
     if rank == 0:
-        log.info(f'Total time for all surveys ({targets_subdir}): {(time.time()-tall)/60.:.2f} min')
+        log.info('Total time for all surveys (%s): %.2f min.', targets_subdir, (time.time()-tall)/60.)
 
     if comm is not None:
         comm.barrier()
@@ -822,9 +900,6 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
     """Gather targeting photometry for observed targets.
 
     """
-    from desitarget.targets import decode_targetid
-    from desiutil.brick import brickname as get_brickname
-    from desispec.parallel import weighted_partition
 
     if comm is None:
         rank, size = 0, 1
@@ -848,7 +923,7 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
 
     if rank == 0:
         tall = time.time()
-        log.info(f'Gathering Tractor photometry ({targets_subdir})')
+        log.info('Gathering Tractor photometry (%s).', targets_subdir)
 
         if not os.path.isdir(os.path.join(outdir, targets_subdir, 'tractorphot')):
             os.makedirs(os.path.join(outdir, targets_subdir, 'tractorphot'), exist_ok=True)
@@ -862,7 +937,8 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                     _, _, miniphot_file = get_targetphot_filenames(survey, program, specprod, outdir=outdir, potential=potential)
                     if os.path.isfile(miniphot_file): # not all survey-program combinations exist
                         mini = Table(fitsio.read(miniphot_file))
-                        log.info(f'Read {len(mini):,d} targets from {miniphot_file}')
+                        log.info('Read %s targets from %s.',
+                                 _cl(mini), miniphot_file)
                         miniphot.append(mini)
             miniphot = vstack(miniphot)
             nobj = len(miniphot)
@@ -877,14 +953,16 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
             # using decode_targetid.
             fix = np.where((miniphot['BRICKNAME'] != '') * (miniphot['BRICK_OBJID'] == 0))[0]
             if len(fix) > 0:
-                log.debug(f'Inferring BRICK_OBJID for {len(fix):,d}/{len(miniphot):,d} targets using decode_targetid')
+                log.debug('Inferring BRICK_OBJID for %s/%s targets using decode_targetid().',
+                          _cl(fix), _cl(miniphot))
                 fix_objid, fix_brickid, _, _, _, _ = decode_targetid(miniphot['TARGETID'][fix])
                 assert(np.all(fix_brickid == miniphot['BRICKID'][fix]))
                 miniphot['BRICK_OBJID'][fix] = fix_objid
 
             inobrickname = np.where(miniphot['BRICKNAME'] == '')[0]
             if len(inobrickname) > 0:
-                log.debug(f'Inferring brickname for {len(inobrickname):,d}/{len(miniphot):,d} targets')
+                log.debug('Inferring BRICKNAME for %s/%s targets using get_brickname().',
+                          _cl(inobrickname), _cl(miniphot))
                 miniphot['BRICKNAME'][inobrickname] = get_brickname(miniphot[RACOLUMN][inobrickname],
                                                                     miniphot[DECCOLUMN][inobrickname])
             assert(np.all(miniphot['BRICKNAME'] != ''))
@@ -892,32 +970,33 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
             # sort by brickname
             srt = np.argsort(miniphot['BRICKNAME'])
             miniphot = miniphot[srt]
-            log.info(f'Generated merged miniphot catalog for {len(miniphot):,d}/{nobj:,d} unique ' + \
-                     f'targets in {(time.time()-t0)/60.:.2f} min')
+            log.info('Generated merged miniphot catalog for %s/%s unique targets in %.2f min.',
+                     _cl(miniphot), '{0:,d}'.format(nobj), (time.time()-t0)/60.)
 
             # write out a merged 'miniphot' catalog
             #miniphot['ROW'] = np.arange(len(miniphot))
             t0 = time.time()
             miniphot.write(miniphot_filename, overwrite=True)
-            log.info(f'Wrote {len(miniphot):,d} targets to {miniphot_filename} in {(time.time()-t0)/60.:.2f} min')
+            log.info('Wrote %s targets to %s in %.2f min.',
+                     _cl(miniphot), miniphot_filename, (time.time()-t0)/60.)
         else:
             t0 = time.time()
             miniphot = Table(fitsio.read(miniphot_filename))
-            log.info(f'Read {len(miniphot):,d} targets from merged miniphot catalog ' + \
-                     f'{miniphot_filename} in {(time.time()-t0)/60.:.2f} min')
+            log.info('Read %s targets from merged miniphot catalog %s in %.2f min.',
+                     _cl(miniphot), miniphot_filename, (time.time()-t0)/60.)
 
         # Divide the sample into nside healpixels.
         allpixels = radec2pix(nside, miniphot[RACOLUMN].value, miniphot[DECCOLUMN].value)
         upixels = np.array(sorted(set(allpixels)))
-        #upixels = upixels[upixels > 445]
-        log.info(f'Dividing the sample into {len(upixels)} nside={nside} healpixel(s)')
+        # upixels = upixels[upixels > 445]
+        log.info('Dividing the sample into %d nside=%d healpixel(s).', len(upixels), nside)
 
         pixels_todo = []
         for ipix, pixel in enumerate(upixels):
             tractorphot_outfile = get_tractorphot_filename(
                 specprod, nside, pixel, outdir=outdir, potential=potential)
             if os.path.isfile(tractorphot_outfile) and not overwrite:
-                log.warning(f'Skipping existing tractorphot file {tractorphot_outfile}')
+                log.warning('Skipping existing tractorphot file %s!', tractorphot_outfile)
                 continue
 
             # If using MPI-parallelization, just keep track of the healpix
@@ -930,8 +1009,9 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                 ubricks_onepixel = np.unique(miniphot_pixel['BRICKNAME'].value)
 
                 # ...otherwise just loop on the unique set of bricks and write out.
-                log.info(f'Pixel {pixel:03} ({ipix+1:03}/{len(upixels):03}): working on {len(miniphot_pixel):,d} ' + \
-                         f'targets and {len(ubricks_onepixel):,d} unique bricks.')
+                log.info('Pixel %03d (%03d/%03d): working on %s targets and %s unique bricks.',
+                         pixel, ipix + 1, len(upixels), _cl(miniphot_pixel),
+                         _cl(ubricks_onepixel))
 
                 tractorphot_pixel = []
                 for brick in ubricks_onepixel:
@@ -955,7 +1035,7 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
             # rank should be working on.
             if rank == 0:
                 tone = time.time()
-                log.info(f'Working on healpix {pixel:03} ({ipix+1:03}/{len(pixels_todo):03}) ')
+                log.info('Working on healpix %03d (%03d/%03d).', pixel, ipix + 1, len(pixels_todo))
 
                 P = np.where(pixel == allpixels)[0]
                 miniphot_pixel = miniphot[P]
@@ -963,12 +1043,13 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                 ubricks_pixel = np.unique(allbricks_pixel)
                 ubricks_byrank = np.array_split(ubricks_pixel, size-1)
 
-                log.info(f'Distributing {len(P):,d} targets from {len(ubricks_pixel):,d} unique bricks to {size-1} ranks')
+                log.info('Distributing %s targets from %s unique bricks to %d ranks.',
+                         _cl(P), _cl(ubricks_pixel), size - 1)
 
                 for onerank, ubricks in zip(np.arange(size-1)+1, ubricks_byrank):
                     rows_pixel = np.where(np.isin(allbricks_pixel, ubricks))[0]
-                    log.debug(f'Rank {rank:03} distributing to rank {onerank:03}: {len(rows_pixel):,d} ' + \
-                              f'targets from {len(ubricks):,d} unique bricks')
+                    log.debug('Rank %03d distributing to %s targets from %s unique bricks to rank %03d.',
+                              rank, _cl(rows_pixel), _cl(ubricks), onerank)
                     comm.send(miniphot_pixel[rows_pixel], dest=onerank)
 
             # Ranks >0 receive their mini-catalog, generate the per-brick
@@ -976,7 +1057,7 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
             # rank 0...
             if rank > 0:
                 miniphot_manybricks = comm.recv(source=0)
-                log.debug(f'Rank {rank:03}: received {len(miniphot_manybricks):,d} targets from rank 000')
+                log.debug('Rank %03d received %s targets from rank 000.', rank, _cl(miniphot_manybricks))
                 if len(miniphot_manybricks) == 0: # no work to do
                     comm.send(Table(), dest=0)
                 else:
@@ -988,16 +1069,16 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                         _tractorphot_onebrick = tractorphot_onebrick(miniphot_manybricks[I], RACOLUMN, DECCOLUMN, verbose=verbose)
                         tractorphot_onerank.append(_tractorphot_onebrick)
                     tractorphot_onerank = vstack(tractorphot_onerank)
-                    log.debug(f'Rank {rank:03} sending to rank 000: Tractor photometry ' + \
-                              f'for {len(tractorphot_onerank):,d} targets')
+                    log.debug('Rank %03d sending Tractor photometry for %s targets to rank 000.',
+                              rank, _cl(tractorphot_onerank))
                     comm.send(tractorphot_onerank, dest=0)
             else:
                 tractorphot_pixel = []
                 # ...while rank 0 receives them.
                 for onerank in np.arange(size-1)+1:
                     tractorphot_onerank = comm.recv(source=onerank)
-                    log.debug(f'Rank {rank:03}: received Tractor photometry for ' + \
-                              f'{len(tractorphot_onerank):,d} targets from rank {onerank:03}')
+                    log.debug('Rank %03d received Tractor photometry for %s targets from rank %03d.',
+                              rank, _cl(tractorphot_onerank), onerank)
                     if len(tractorphot_onerank) > 0:
                         tractorphot_pixel.append(tractorphot_onerank)
 
@@ -1009,8 +1090,8 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                 # which is fine.
                 if len(tractorphot_pixel) > 0:
                     tractorphot_pixel = vstack(tractorphot_pixel)
-                    log.info(f'Gathering Tractor photometry for {len(tractorphot_pixel):,d} ' + \
-                             f'targets took {(time.time()-tone)/60.:.3f} min')
+                    log.info('gathering Tractor photometry for %s targets took %.3f min.',
+                             _cl(tractorphot_pixel), (time.time()-tone)/60.)
 
                     P = np.where(pixel == allpixels)[0]
                     miniphot_pixel = miniphot[P]
@@ -1026,11 +1107,12 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
 
 
     if rank == 0:
-        log.info(f'Total time for tractorphot ({targets_subdir}): {(time.time()-tall)/60.:.3f} min')
+        log.info('Total time for tractorphot (%s): %.3f min.',
+                 targets_subdir, (time.time()-tall)/60.)
 
-    ## remove temporary miniphot catalog
-    #log.info(f'Removing {miniphot_filename}')
-    #os.remove(miniphot_filename)
+    # remove temporary miniphot catalog
+    # log.info(f'Removing {miniphot_filename}')
+    # os.remove(miniphot_filename)
 
     # For testing and validation, gather the set of targets "missing" LS/DR9
     # photometry.
@@ -1039,7 +1121,7 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
 
         missing = []
         for pixel in upixels:
-            log.debug(f'Gathering missing targets on healpix {pixel:03}')
+            log.debug('Gathering missing targets on healpix %03d.', pixel)
 
             tractorphot_outfile = get_tractorphot_filename(
                 specprod, nside, pixel, outdir=outdir, potential=potential)
@@ -1056,7 +1138,7 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
 
         nmissing = len(missing)
         if nmissing == 0:
-            log.info(f'No targets with missing Tractor photometry ({targets_subdir})')
+            log.info('No targets with missing Tractor photometry (%s).', targets_subdir)
         else:
             missing = vstack(missing)
             missing_outfile = os.path.join(outdir, 'ancillary', f'targetphot{suffix}-missing-{specprod}.fits')
@@ -1064,22 +1146,26 @@ def tractorphot(specprod, outdir, comm=None, mp=1, nside=4, potential=False,
                          module_names=possible_dependencies)
             missing.meta['EXTNAME'] = 'TARGETPHOT'
             t0 = time.time()
-            log.info(f'Writing {len(missing):,d} targets to {missing_outfile} took {(time.time()-t0)/60.:.3f} min')
+            log.info('Writing %s missing targets to %s took %.3f min.',
+                     _cl(missing), missing_outfile, (time.time()-t0)/60.)
             missing.write(missing_outfile, overwrite=True)
 
-        log.info('Gathering targets with missing Tractor photometry ' + \
-                 f'({targets_subdir}) took {(time.time()-tmiss)/60.:.3f} min')
+        log.info('Gathering targets with missing Tractor photometry (%s) took %.3f min.',
+                 targets_subdir, (time.time()-tmiss)/60.)
 
     if comm is not None:
         comm.barrier()
 
 
 def main():
-    """Main wrapper.
+    """Entry-point for command-line scripts.
 
+    Returns
+    -------
+    :class:`int`
+        An integer suitable for passing to :func:`sys.exit`.
     """
-    import argparse
-
+    global log
     parser = argparse.ArgumentParser(prog=os.path.basename(sys.argv[0]),
                                      description="Match data release redshift catalogs against the original photometric (target) catalogs.",
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -1100,8 +1186,6 @@ def main():
 
     parser.add_argument('-D', '--debug-ntiles', type=int, default=None, metavar='N',
                         help='Debug with a smaller number of (test) tiles, e.g., --debug-ntiles=10.')
-    parser.add_argument('-m', '--mp', type=int, default=1, metavar='N',
-                        help='Number of multiprocessing processes per MPI rank or node (deprecated).')
     parser.add_argument('-M', '--no-mpi', action='store_true', dest='nompi',
                         help='Do not use MPI parallelism.')
     parser.add_argument('-O', '--outdir', default='$PSCRATCH/lsdr9', type=str,
@@ -1123,6 +1207,11 @@ def main():
 
     args = parser.parse_args()
 
+    if args.verbose:
+        log = get_logger(DEBUG)
+    else:
+        log = get_logger()
+
     args.outdir = os.path.expandvars(args.outdir)
     if not os.path.isdir(args.outdir):
         os.makedirs(args.outdir, exist_ok=True)
@@ -1135,11 +1224,6 @@ def main():
             comm = MPI.COMM_WORLD
         except ImportError:
             comm = None
-
-    # https://docs.nersc.gov/development/languages/python/parallel-python/#use-the-spawn-start-method
-    if args.mp > 1 and 'NERSC_HOST' in os.environ:
-        import multiprocessing
-        multiprocessing.set_start_method('spawn')
 
     args.surveys = np.atleast_1d(args.surveys.split(','))
     args.programs = np.atleast_1d(args.programs.split(','))
