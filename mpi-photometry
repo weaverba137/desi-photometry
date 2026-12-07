@@ -157,13 +157,10 @@ def read_one_potential_targets(tileid, survey, program):
     TARGETID, RA, DEC.
 
     """
+    from desispec.io import findfile
     from desitarget.targets import decode_targetid
 
-    fiberassign_dir = os.path.join(os.getenv('DESI_ROOT_READONLY'), 'target', 'fiberassign', 'tiles', 'trunk')
-
-    stileid = '{:06d}'.format(tileid)
-    fiberfile = os.path.join(fiberassign_dir, stileid[:3], f'fiberassign-{stileid}.fits.gz')
-    #log.info('Reading {}'.format(fiberfile))
+    fiberfile = findfile('fiberassignsvn', tile=tileid, readonly=True)
 
     out = Table(fitsio.read(fiberfile, ext='TARGETS', columns=['TARGETID', 'RA', 'DEC']))
 
