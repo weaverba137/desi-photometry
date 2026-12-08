@@ -723,16 +723,24 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     potential_targets = read_one_potential_targets(tileid, survey, program)
                                     # filter to the set of potential targets on this healpixel
                                     potential_allpixels = radec2pix(nside, potential_targets['RA'].value, potential_targets['DEC'].value)
-                                    # some tiles contain potential targets which are outside the footprint defined
-                                    # by observed targets
-                                    M = ~np.isin(np.unique(potential_allpixels), np.unique(allpixels))
+                                    unique_potential_allpixels = np.unique(potential_allpixels)
+                                    # Some tiles contain potential targets which are outside the footprint defined
+                                    # by *all* observed targets.
+                                    M = ~np.isin(unique_potential_allpixels, np.unique(allpixels))
                                     if np.any(M):
-                                        log.debug('Tileid %d has potential targets on these healpixel(s): %s.',
-                                                  tileid, str(np.unique(potential_allpixels)))
-                                        log.debug('Tileid %d has observed targets on these healpixel(s): %s.',
-                                                  tileid, str(np.unique(allpixels)))
+                                        log.warning('Tileid %d has potential targets outside the footprint of observed targets in %s:%s!',
+                                                    tileid, survey, program)
+                                        log.debug(str(unique_potential_allpixels))
                                         log.debug('redo_tiles.append(%d)', tileid)
                                         redo_tiles.append(tileid)
+                                    # However, some tiles contain potential targets that *not* outside the
+                                    # footprint of *all* observed targets, but are nevertheless outside the
+                                    # footprint of observed targets of the tile we're working on.
+                                    MM = ~np.isin(unique_potential_allpixels, np.atleast_1d(pixel))
+                                    if np.any(MM):
+                                        log.warning('Tileid %d has potential targets outside the footprint of the current pixel, %03d!',
+                                                    tileid, pixel)
+                                        log.debug(str(unique_potential_allpixels))
                                     I = np.where(potential_allpixels == pixel)[0]
                                     potential_targets = potential_targets[I]
                                     _targetphot_onetile = targetphot_onetile(potential_targets, RACOLUMN, DECCOLUMN, verbose=verbose)
