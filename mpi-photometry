@@ -687,7 +687,8 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         alltiles_pixel = zcat_pixel['TILEID'].value
                         utiles_pixel = np.unique(alltiles_pixel)
                         utiles_byrank = np.array_split(utiles_pixel, size-1)
-
+                        # For potential targets the number of targets is not yet
+                        # determined at this point, so don't log it.
                         if potential:
                             log.info('Distributing %s unique tiles to %d ranks.',
                                      _cl(utiles_pixel), size - 1)
@@ -698,12 +699,11 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         for onerank, utiles in zip(np.arange(size-1)+1, utiles_byrank):
                             rows_pixel = np.where(np.isin(alltiles_pixel, utiles))[0]
                             if potential:
-                                log.debug('Rank %03d distributing to rank %03d: %s/%s unique tiles.',
-                                          rank, onerank, _cl(rows_pixel),
-                                          _cl(utiles))
+                                log.debug('Rank %03d distributing %s unique tiles to rank %03d.',
+                                          rank, _cl(utiles), onerank)
                             else:
-                                log.debug('Rank %03d distributing to rank %03d: %s targets from %s unique tiles.',
-                                          rank, onerank, _cl(rows_pixel), _cl(utiles))
+                                log.debug('Rank %03d distributing %s targets from %s unique tiles to rank %03d.',
+                                          rank, _cl(rows_pixel), _cl(utiles), onerank)
                             comm.send(zcat_pixel[rows_pixel], dest=onerank)
 
                     # Ranks >0 receive their mini-catalog, generate the
