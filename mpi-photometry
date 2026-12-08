@@ -402,10 +402,21 @@ def write_tractorphot(tractorphot, miniphot=None, outfile=None,
 
 def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
                      program=None, targetphot_outfile=None, zcat_outfile=None,
-                     miniphot_outfile=None, sort=True, nside=None, healpix=None):
+                     miniphot_outfile=None, sort=True, nside=None, healpix=None,
+                     append=False):
     """Simple wrapper to write out a targetphot catalog and its ancillary catalogs.
 
     """
+    if append:
+        # Quick & Dirty. But this mode should only be invoked when all
+        # of these files do actually exist.
+        old_targetphot = Table.read(targetphot_outfile, hdu='TARGETPHOT')
+        old_zcat = Table.read(zcat_outfile, hdu='ZCATALOG')
+        old_miniphot = Table.read(miniphot_outfile, hdu='MINIPHOT')
+        targetphot = vstack([old_targetphot, targetphot])
+        zcat = vstack([old_zcat, zcat])
+        miniphot = vstack([old_miniphot, miniphot])
+
     # Optionally row-match targetphot_program to zcat_program, taking into account
     # that, e.g., since different ranks can finish at different times and
     # targetids can repeat across tiles, we need to sort on a tileid-targetid
@@ -750,6 +761,8 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                                     tileid)
                                         log.warning('Potential pixels = %s; observed pixels = %s.',
                                                     str(unique_potential_allpixels), str(tile2pix[tileid]))
+                                        log.debug('redo_tiles.append(%d)', tileid)
+                                        redo_tiles.append(tileid)
                                     I = np.where(potential_allpixels == pixel)[0]
                                     potential_targets = potential_targets[I]
                                     _targetphot_onetile = targetphot_onetile(potential_targets, RACOLUMN, DECCOLUMN, verbose=verbose)
@@ -819,15 +832,20 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                      _cl(redo_tiles))
                             log.info(redo_tiles)
                             redo_targetphot = []
+                            append_targetphot = []
                             for tileid in redo_tiles:
                                 potential_targets = read_one_potential_targets(tileid, survey, program)
                                 # only keep targets on healpixels that we haven't already processed
                                 potential_allpixels = radec2pix(nside, potential_targets['RA'].value, potential_targets['DEC'].value)
                                 I = np.where(~np.isin(potential_allpixels, np.unique(allpixels)))[0]
-                                potential_targets.write(f'junk-{tileid}.fits', overwrite=True)
-                                potential_targets[I].write(f'junk2-{tileid}.fits', overwrite=True)
                                 _targetphot_onetile = targetphot_onetile(potential_targets[I], RACOLUMN, DECCOLUMN, verbose=verbose)
                                 redo_targetphot.append(_targetphot_onetile)
+                                # potential_targets.write(f'junk-{tileid}.fits', overwrite=True)
+                                # potential_targets[I].write(f'junk2-{tileid}.fits', overwrite=True)
+                                # Append targets on healpixels that don't cover observed targets.
+                                II = np.where(~np.isin(potential_allpixels), np.atleast_1d(sorted(tile2pix[tileid])))
+                                _targetphot_onetile = targetphot_onetile(potential_targets[II], RACOLUMN, DECCOLUMN, verbose=verbose)
+                                append_targetphot.append(_targetphot_onetile)
                             if len(redo_targetphot) > 0:
                                 redo_targetphot = vstack(redo_targetphot)
                                 # now loop on unique pixels
@@ -850,6 +868,28 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                         targetphot_onepixel, targetphot_outfile=targetphot_outfile,
                                         miniphot_outfile=miniphot_outfile, survey=survey, program=program,
                                         healpix=redo_pixel, nside=nside)
+                            if len(append_targetphot) > 0:
+                                append_targetphot = vstack(append_targetphot)
+                                # now loop on unique pixels
+                                _, uindx = np.unique(append_targetphot['TARGETID'])
+                                append_targetphot = append_targetphot[uindx]
+                                append_allpixels = radec2pix(nside, append_targetphot[RACOLUMN].value, append_targetphot[DECCOLUMN].value)
+                                log.debug(np.unique(redo_allpixels))
+                                for ipix, append_pixel in enumerate(np.unique(append_allpixels)):
+                                    log.info('Working on appending to healpix %03d (%03d/%03d).',
+                                             append_pixel, ipix + 1, len(np.unique(append_allpixels)))
+                                    targetphot_outfile, zcat_outfile, miniphot_outfile = get_targetphot_filenames(
+                                        survey, program, specprod, outdir=outdir, healpix=append_pixel, nside=nside,
+                                        potential=potential)
+                                    # if os.path.isfile(targetphot_outfile) and not overwrite:
+                                    #     log.warning('Skipping existing targetphot file %s!', targetphot_outfile)
+                                    #     continue
+                                    I = np.where(append_allpixels == append_pixel)[0]
+                                    targetphot_onepixel = append_targetphot[I]
+                                    targetphot_pixel, _, miniphot_pixel = write_targetphot(
+                                        targetphot_onepixel, targetphot_outfile=targetphot_outfile,
+                                        miniphot_outfile=miniphot_outfile, survey=survey, program=program,
+                                        healpix=redo_pixel, nside=nside, append=True)
 
 
             if rank == 0:
@@ -1211,7 +1251,7 @@ def main():
     parser.add_argument('-D', '--debug-ntiles', type=int, default=None, metavar='N',
                         help='Debug with a smaller number of (test) tiles, e.g., --debug-ntiles=10.')
     parser.add_argument('-M', '--no-mpi', action='store_true', dest='nompi',
-                        help='Do not use MPI parallelism.')
+                        help='Do not use MPI parallelism, even if it is available.')
     parser.add_argument('-O', '--outdir', default='$PSCRATCH/lsdr9', type=str,
                         help='Base output data directory.')
     parser.add_argument('-o', '--overwrite', action='store_true',
@@ -1251,6 +1291,11 @@ def main():
 
     args.surveys = np.atleast_1d(args.surveys.split(','))
     args.programs = np.atleast_1d(args.programs.split(','))
+
+    if not any([args.targetphot, args.targetphot_potential,
+                args.tractorphot, args.tractophot_potential]):
+        log.error("No task specified (--targetphot, etc.)!")
+        return 1
 
     if args.targetphot:
         targetphot(args.specprod, args.zcatdir, args.outdir, comm=comm,
