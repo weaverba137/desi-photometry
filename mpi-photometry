@@ -616,7 +616,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
 
                 allpixels = radec2pix(nside, zcat_program['TARGET_RA'].value, zcat_program['TARGET_DEC'].value)
                 upixels = sorted(set(allpixels))
-                #upixels = [8, 9, 30, 31] # for testing
+                # upixels = [8, 9, 30, 31]  # for testing
                 log.info('Dividing the sample into %d nside=%d healpixel(s).', len(upixels), nside)
 
                 # Loop on healpix
@@ -727,10 +727,11 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     # by observed targets
                                     M = ~np.isin(np.unique(potential_allpixels), np.unique(allpixels))
                                     if np.any(M):
-                                        # log.debug(tileid)
-                                        # log.debug(allpixels)
-                                        # potential_targets.write('junk.fits', overwrite=True)
-                                        # raise ValueError()
+                                        log.debug('Tileid %d has potential targets on these healpixel(s): %s.',
+                                                  tileid, str(np.unique(potential_allpixels)))
+                                        log.debug('Tileid %d has observed targets on these healpixel(s): %s.',
+                                                  tileid, str(np.unique(allpixels)))
+                                        log.debug('redo_tiles.append(%d)', tileid)
                                         redo_tiles.append(tileid)
                                     I = np.where(potential_allpixels == pixel)[0]
                                     potential_targets = potential_targets[I]
@@ -753,7 +754,13 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                             if len(targetphot_onerank) > 0:
                                 targetphot_pixel.append(targetphot_onerank)
 
+                    if rank > 0 and len(redo_tiles) > 0:
+                        log.debug('Rank %03d has redo_tiles before barrier: %s.', rank, str(redo_tiles))
+
                     comm.barrier()
+
+                    if rank > 0 and len(redo_tiles) > 0:
+                        log.debug('Rank %03d has redo_tiles after barrier: %s.', rank, str(redo_tiles))
 
                     # sort and write out on rank 0
                     if rank == 0:
