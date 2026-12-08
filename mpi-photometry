@@ -615,8 +615,15 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                         zcat_program = zcat_program[np.isin(zcat_program['TILEID'], utiles[I])]
 
                 allpixels = radec2pix(nside, zcat_program['TARGET_RA'].value, zcat_program['TARGET_DEC'].value)
+                # Why not use np.unique()? Does upixels need to be a pure list()?
                 upixels = sorted(set(allpixels))
                 # upixels = [8, 9, 30, 31]  # for testing
+                tile2pix = dict()
+                for pair in set(zip(zcat_program['TILEID'].tolist(), allpixels.tolist())):
+                    if pair[0] in tile2pix:
+                        tile2pix[pair[0]].append(pair[1])
+                    else:
+                        tile2pix[pair[0]] = [pair[1]]
                 log.info('Dividing the sample into %d nside=%d healpixel(s).', len(upixels), nside)
 
                 # Loop on healpix
@@ -672,6 +679,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
             if comm is not None and size > 1:
                 pixels_todo = comm.bcast(pixels_todo, root=0)
                 allpixels = comm.bcast(allpixels, root=0)
+                tile2pix = comm.bcast(tile2pix, root=0)
 
                 redo_tiles = []
                 for ipix, pixel in enumerate(pixels_todo):
@@ -736,11 +744,12 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     # However, some tiles contain potential targets that *not* outside the
                                     # footprint of *all* observed targets, but are nevertheless outside the
                                     # footprint of observed targets of the tile we're working on.
-                                    MM = ~np.isin(unique_potential_allpixels, np.atleast_1d(pixel))
+                                    MM = ~np.isin(unique_potential_allpixels, np.atleast_1d(sorted(tile2pix[tileid])))
                                     if np.any(MM):
-                                        log.warning('Tileid %d has potential targets outside the footprint of the current pixel, %03d!',
-                                                    tileid, pixel)
-                                        log.debug(str(unique_potential_allpixels))
+                                        log.warning('Tileid %d has potential targets outside the footprint of its covering pixels!',
+                                                    tileid)
+                                        log.warning('Potential pixels = %s; observed pixels = %s.',
+                                                    str(unique_potential_allpixels), str(tile2pix[tileid]))
                                     I = np.where(potential_allpixels == pixel)[0]
                                     potential_targets = potential_targets[I]
                                     _targetphot_onetile = targetphot_onetile(potential_targets, RACOLUMN, DECCOLUMN, verbose=verbose)
