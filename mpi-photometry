@@ -408,15 +408,13 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
 
     """
     if append:
-        # Quick & Dirty. But this mode should only be invoked when all
-        # of these files do actually exist.
-        # zcat file should not be needed in append mode
+        # Quick & Dirty. This mode should only invoked when adding rare
+        # types of potential targets. The zcat file is not needed, and
+        # the miniphot file will be overwritten.
+        log.debug("old_targetphot = Table.read('targetphot_outfile', hdu='TARGETPHOT')",
+                  targetphot_outfile)
         old_targetphot = Table.read(targetphot_outfile, hdu='TARGETPHOT')
-        # old_zcat = Table.read(zcat_outfile, hdu='ZCATALOG')
-        old_miniphot = Table.read(miniphot_outfile, hdu='MINIPHOT')
         targetphot = vstack([old_targetphot, targetphot])
-        # zcat = vstack([old_zcat, zcat])
-        miniphot = vstack([old_miniphot, miniphot])
 
     # Optionally row-match targetphot_program to zcat_program, taking into account
     # that, e.g., since different ranks can finish at different times and
