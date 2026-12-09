@@ -423,6 +423,8 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
     # key.
     if targetphot is not None and zcat is not None:
         if sort:
+            log.debug(str(zcat['TILEID']))
+            log.debug(str(zcat['TARGETID']))
             zkey = [f'{tile}-{tid}' for tile, tid in zip(zcat['TILEID'], zcat['TARGETID'])]
             tkey = [f'{tile}-{tid}' for tile, tid in zip(targetphot['TILEID'], targetphot['TARGETID'])]
             zsrt = geomask.match_to(tkey, zkey)
