@@ -423,8 +423,8 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
     # key.
     if targetphot is not None and zcat is not None:
         if sort:
-            log.debug(str(zcat['TILEID']))
-            log.debug(str(zcat['TARGETID']))
+            log.debug(type(zcat['TILEID']))
+            log.debug(type(zcat['TARGETID']))
             zkey = [f'{tile}-{tid}' for tile, tid in zip(zcat['TILEID'], zcat['TARGETID'])]
             tkey = [f'{tile}-{tid}' for tile, tid in zip(targetphot['TILEID'], targetphot['TARGETID'])]
             zsrt = geomask.match_to(tkey, zkey)
@@ -919,8 +919,12 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                 else:
                     zcat_program = []
                     for zcat_file in zcat_files:
+                        log.debug("zcat_program.append(Table(fitsio.read('%s')))",
+                                  zcat_file)
                         zcat_program.append(Table(fitsio.read(zcat_file)))
+                        log.debug("os.remove('%s')", zcat_file)
                         os.remove(zcat_file)
+                    log.debug("len(zcat_program) == %d", len(zcat_program))
                     if len(zcat_program) > 0:
                         zcat_program = vstack(zcat_program)
 
