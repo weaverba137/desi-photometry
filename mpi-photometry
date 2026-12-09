@@ -134,7 +134,7 @@ def get_targetphot_filenames(survey, program, specprod, outdir='.',
             targetphot_outfile = sorted(glob(os.path.join(outdir, subdir,
                                                           f'targetphot{prefix}-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
             zcat_outfile = sorted(glob(os.path.join(outdir, 'ancillary',
-                                                    'targetphot{prefix}-zcat-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
+                                                    f'targetphot{prefix}-zcat-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
             miniphot_outfile = sorted(glob(os.path.join(outdir, 'ancillary',
                                                         f'targetphot{prefix}-miniphot-nside{nside}-hp*-{survey}-{program}-{specprod}.fits')))
         else:
