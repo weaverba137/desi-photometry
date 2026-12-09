@@ -907,10 +907,17 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                 targetphot_outfile, zcat_outfile, miniphot_outfile = get_targetphot_filenames(
                     survey, program, specprod, outdir=outdir, potential=potential)
 
+                log.debug(targetphot_files)
+                log.debug(zcat_files)
+                log.debug(miniphot_files)
                 miniphot_program = []
                 for miniphot_file in miniphot_files:
+                    log.debug("miniphot_program.append(Table(fitsio.read('%s')))",
+                              miniphot_file)
                     miniphot_program.append(Table(fitsio.read(miniphot_file)))
+                    log.debug("os.remove('%s')", miniphot_file)
                     os.remove(miniphot_file)
+                log.debug("len(miniphot_program) == %d", len(miniphot_program))
                 if len(miniphot_program) > 0:
                     miniphot_program = vstack(miniphot_program)
 
