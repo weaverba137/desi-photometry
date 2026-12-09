@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-
-"""Match data release redshift catalogs against the original photometric
+"""
+Match data release redshift catalogs against the original photometric
 (target) catalogs.
 
-Set up the software dependencies:
-  salloc -N 1 -C cpu -A desi -t 01:00:00 --qos interactive
+Set up the software dependencies::
 
-  source /dvs_ro/common/software/desi/desi_environment.sh main
-  module swap desiutil/3.4.3
-  module swap desispec/0.66.3
-  module swap desitarget/2.8.0
-  module swap desimodel/0.19.1
+    salloc -N 1 -C cpu -A desi -t 01:00:00 --qos interactive
 
-srun --ntasks 128 $HOME/code/desihub/desi-photometry/mpi-photometry --outdir $PSCRATCH/lsdr9/kibo --zcatdir $DESI_ROOT_READONLY/spectro/redux/kibo/zcatalog/v1 --specprod kibo --targetphot
+    source /global/common/software/desi/desi_environment.sh 26.9
+    export SPECPROD=nevis
+    srun --ntasks 128 $HOME/code/desihub/desi-photometry/mpi-photometry \
+        --targetphot --outdir $PSCRATCH/lsdr9/kibo \
+        --zcatdir $DESI_ROOT_READONLY/spectro/redux/${SPECPROD}/zcatalog/v1 ${SPECPROD}
 
 """
+# Use task-per-cpu instead?
+# nevis timing: 8 nodes 256 tasks
+# name,walltime,memory,available memory
+# observed tractorphot,01:31:00,1.58 TB,42.35% of 3.72 TB (476.37 GB/node)
 import os
 import sys
 import time
