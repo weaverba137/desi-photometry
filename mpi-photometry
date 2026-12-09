@@ -895,7 +895,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                     targetphot_pixel, _, miniphot_pixel = write_targetphot(
                                         targetphot_onepixel, targetphot_outfile=targetphot_outfile,
                                         miniphot_outfile=miniphot_outfile, survey=survey, program=program,
-                                        healpix=redo_pixel, nside=nside, append=True)
+                                        healpix=append_pixel, nside=nside, append=True)
 
 
             if rank == 0:
