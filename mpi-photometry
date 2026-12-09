@@ -410,11 +410,12 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
     if append:
         # Quick & Dirty. But this mode should only be invoked when all
         # of these files do actually exist.
+        # zcat file should not be needed in append mode
         old_targetphot = Table.read(targetphot_outfile, hdu='TARGETPHOT')
-        old_zcat = Table.read(zcat_outfile, hdu='ZCATALOG')
+        # old_zcat = Table.read(zcat_outfile, hdu='ZCATALOG')
         old_miniphot = Table.read(miniphot_outfile, hdu='MINIPHOT')
         targetphot = vstack([old_targetphot, targetphot])
-        zcat = vstack([old_zcat, zcat])
+        # zcat = vstack([old_zcat, zcat])
         miniphot = vstack([old_miniphot, miniphot])
 
     # Optionally row-match targetphot_program to zcat_program, taking into account
@@ -427,9 +428,6 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
             log.debug(type(zcat['TARGETID']))
             zkey = [f'{tile}-{tid}' for tile, tid in zip(zcat['TILEID'], zcat['TARGETID'])]
             tkey = [f'{tile}-{tid}' for tile, tid in zip(targetphot['TILEID'], targetphot['TARGETID'])]
-            # tkey should be unique, given that the 'survey' value should be the
-            # same for this catalog.
-            assert len(tkey) == len(set(tkey))
             zsrt = geomask.match_to(tkey, zkey)
             targetphot = targetphot[zsrt]
 
@@ -440,6 +438,12 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
 
 
     if targetphot is not None:
+        # tkey should be unique, given that the 'survey' value should be the
+        # same for this catalog.
+        tkey = [(tile, tid) for tile, tid in zip(targetphot['TILEID'].tolist(), targetphot['TARGETID'].tolist())]
+        if len(tkey) != len(set(tkey)):
+            log.warning("Output may not contain unique entries!")
+
         # remove extraneous targeting bits -
         # https://github.com/moustakas/desi-photometry/issues/13
         if survey == 'main' or survey == 'special':
