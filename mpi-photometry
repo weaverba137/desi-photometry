@@ -612,6 +612,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
             if comm is not None and size > 1:
                 pixels_todo = None
                 allpixels = None
+                tile2pix = None
 
             # Read the appropriate redshift catalog on rank 0.
             if rank == 0:
