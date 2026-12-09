@@ -427,6 +427,9 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
             log.debug(type(zcat['TARGETID']))
             zkey = [f'{tile}-{tid}' for tile, tid in zip(zcat['TILEID'], zcat['TARGETID'])]
             tkey = [f'{tile}-{tid}' for tile, tid in zip(targetphot['TILEID'], targetphot['TARGETID'])]
+            # tkey should be unique, given that the 'survey' value should be the
+            # same for this catalog.
+            assert len(tkey) == len(set(tkey))
             zsrt = geomask.match_to(tkey, zkey)
             targetphot = targetphot[zsrt]
 
@@ -847,7 +850,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                 # potential_targets.write(f'junk-{tileid}.fits', overwrite=True)
                                 # potential_targets[I].write(f'junk2-{tileid}.fits', overwrite=True)
                                 # Append targets on healpixels that don't cover observed targets.
-                                II = np.where(~np.isin(potential_allpixels), np.atleast_1d(sorted(tile2pix[tileid])))
+                                II = np.where(~np.isin(potential_allpixels, np.atleast_1d(sorted(tile2pix[tileid]))))[0]
                                 if len(II) > 0:
                                     _targetphot_onetile = targetphot_onetile(potential_targets[II], RACOLUMN, DECCOLUMN, verbose=verbose)
                                     append_targetphot.append(_targetphot_onetile)
