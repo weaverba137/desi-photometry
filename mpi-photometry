@@ -1294,7 +1294,7 @@ def main():
     args.programs = np.atleast_1d(args.programs.split(','))
 
     if not any([args.targetphot, args.targetphot_potential,
-                args.tractorphot, args.tractophot_potential]):
+                args.tractorphot, args.tractorphot_potential]):
         log.error("No task specified (--targetphot, etc.)!")
         return 1
 
