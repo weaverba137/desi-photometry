@@ -857,7 +857,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                             if len(redo_targetphot) > 0:
                                 redo_targetphot = vstack(redo_targetphot)
                                 # now loop on unique pixels
-                                _, uindx = np.unique(redo_targetphot['TARGETID'])
+                                _, uindx = np.unique(redo_targetphot['TARGETID'], return_index=True)
                                 redo_targetphot = redo_targetphot[uindx]
                                 redo_allpixels = radec2pix(nside, redo_targetphot[RACOLUMN].value, redo_targetphot[DECCOLUMN].value)
                                 log.debug(np.unique(redo_allpixels))
@@ -879,7 +879,7 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                             if len(append_targetphot) > 0:
                                 append_targetphot = vstack(append_targetphot)
                                 # now loop on unique pixels
-                                _, uindx = np.unique(append_targetphot['TARGETID'])
+                                _, uindx = np.unique(append_targetphot['TARGETID'], return_index=True)
                                 append_targetphot = append_targetphot[uindx]
                                 append_allpixels = radec2pix(nside, append_targetphot[RACOLUMN].value, append_targetphot[DECCOLUMN].value)
                                 log.debug(np.unique(redo_allpixels))
