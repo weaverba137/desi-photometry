@@ -411,7 +411,7 @@ def write_targetphot(targetphot=None, zcat=None, miniphot=None, survey=None,
         # Quick & Dirty. This mode should only invoked when adding rare
         # types of potential targets. The zcat file is not needed, and
         # the miniphot file will be overwritten.
-        log.debug("old_targetphot = Table.read('targetphot_outfile', hdu='TARGETPHOT')",
+        log.debug("old_targetphot = Table.read('%s', hdu='TARGETPHOT')",
                   targetphot_outfile)
         old_targetphot = Table.read(targetphot_outfile, hdu='TARGETPHOT')
         targetphot = vstack([old_targetphot, targetphot])
