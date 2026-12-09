@@ -841,14 +841,16 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                 # only keep targets on healpixels that we haven't already processed
                                 potential_allpixels = radec2pix(nside, potential_targets['RA'].value, potential_targets['DEC'].value)
                                 I = np.where(~np.isin(potential_allpixels, np.unique(allpixels)))[0]
-                                _targetphot_onetile = targetphot_onetile(potential_targets[I], RACOLUMN, DECCOLUMN, verbose=verbose)
-                                redo_targetphot.append(_targetphot_onetile)
+                                if len(I) > 0:
+                                    _targetphot_onetile = targetphot_onetile(potential_targets[I], RACOLUMN, DECCOLUMN, verbose=verbose)
+                                    redo_targetphot.append(_targetphot_onetile)
                                 # potential_targets.write(f'junk-{tileid}.fits', overwrite=True)
                                 # potential_targets[I].write(f'junk2-{tileid}.fits', overwrite=True)
                                 # Append targets on healpixels that don't cover observed targets.
                                 II = np.where(~np.isin(potential_allpixels), np.atleast_1d(sorted(tile2pix[tileid])))
-                                _targetphot_onetile = targetphot_onetile(potential_targets[II], RACOLUMN, DECCOLUMN, verbose=verbose)
-                                append_targetphot.append(_targetphot_onetile)
+                                if len(II) > 0:
+                                    _targetphot_onetile = targetphot_onetile(potential_targets[II], RACOLUMN, DECCOLUMN, verbose=verbose)
+                                    append_targetphot.append(_targetphot_onetile)
                             if len(redo_targetphot) > 0:
                                 redo_targetphot = vstack(redo_targetphot)
                                 # now loop on unique pixels
