@@ -860,7 +860,6 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                 _, uindx = np.unique(redo_targetphot['TARGETID'], return_index=True)
                                 redo_targetphot = redo_targetphot[uindx]
                                 redo_allpixels = radec2pix(nside, redo_targetphot[RACOLUMN].value, redo_targetphot[DECCOLUMN].value)
-                                log.debug(np.unique(redo_allpixels))
                                 for ipix, redo_pixel in enumerate(np.unique(redo_allpixels)):
                                     log.info('Working on supplemental healpix %03d (%03d/%03d).',
                                              redo_pixel, ipix + 1, len(np.unique(redo_allpixels)))
@@ -882,7 +881,6 @@ def targetphot(specprod, zcatdir, outdir, comm=None, mp=1, nside=1,
                                 _, uindx = np.unique(append_targetphot['TARGETID'], return_index=True)
                                 append_targetphot = append_targetphot[uindx]
                                 append_allpixels = radec2pix(nside, append_targetphot[RACOLUMN].value, append_targetphot[DECCOLUMN].value)
-                                log.debug(np.unique(redo_allpixels))
                                 for ipix, append_pixel in enumerate(np.unique(append_allpixels)):
                                     log.info('Working on appending to healpix %03d (%03d/%03d).',
                                              append_pixel, ipix + 1, len(np.unique(append_allpixels)))
